@@ -60,7 +60,7 @@ func project() engine.Project {
 }
 
 func authentik() plan.Provider {
-	return plan.Provider{ID: "authentik", Name: "Authentik", Provides: []catalog.SignInMethod{catalog.OIDC, catalog.LDAP, catalog.Guard}, AuthTime: true}
+	return plan.Provider{ID: "authentik", Name: "Authentik", Provides: []catalog.SignInMethod{catalog.OIDC, catalog.LDAP, catalog.Guard}, AuthTime: true, Email: true}
 }
 
 // household is the Ferreiras' household: an admin, an adult and a kid, on a primary with 32 GB of memory and an
@@ -196,6 +196,28 @@ func TestThePlanUsesTheFirstSignInMethodTheProviderProvides(t *testing.T) {
 	d.SignIn, d.Identity = []catalog.SignIn{{Method: catalog.LDAP}, {Method: catalog.Guard}}, &catalog.Identity{Edge: catalog.EdgeIdentityAuthTime, AuthTime: true}
 	if got := make_(t, d, h).SignIn; got.Wired || got.AuthTime || got.Identity != "" {
 		t.Errorf("an app asking the sign-in time, by LDAP: %+v, want it not wired, told nothing", got)
+	}
+	// The verified mail address (#248): the plan says the app is told it only when its manifest asks. Absent is a state
+	// the app keeps anyway (an address nobody verified), so behind a guard that can't vouch for one (Kanidm's
+	// oauth2-proxy) the plan is wired, and says it isn't told; by LDAP it isn't wired, as any identity contract.
+	d.SignIn = []catalog.SignIn{{Method: catalog.Guard}}
+	for _, c := range []struct {
+		id    catalog.Identity
+		email bool
+	}{{catalog.Identity{Edge: catalog.EdgeIdentityAuthTime, Email: true}, true}, {catalog.Identity{Edge: catalog.EdgeIdentityAuthTime, AuthTime: true}, false},
+		{catalog.Identity{Edge: catalog.EdgeIdentityAuthTime, AuthTime: true, Email: true}, true}} {
+		d.Identity = &c.id
+		if got := make_(t, d, h).SignIn; !got.Wired || got.Identity != catalog.EdgeIdentityAuthTime || got.Email != c.email || got.AuthTime != c.id.AuthTime {
+			t.Errorf("an app on %+v, guarded: %+v, want homerslab-v2, told the mail address %v", c.id, got, c.email)
+		}
+	}
+	d.Identity = &catalog.Identity{Edge: catalog.EdgeIdentityAuthTime, Email: true}
+	if got := make_(t, d, kanidm).SignIn; !got.Wired || got.Email {
+		t.Errorf("an app asking the mail address, behind a guard that can't vouch for one: %+v, want it wired, told none", got)
+	}
+	d.SignIn = []catalog.SignIn{{Method: catalog.LDAP}, {Method: catalog.Guard}}
+	if got := make_(t, d, h).SignIn; got.Wired || got.Email || got.Identity != "" {
+		t.Errorf("an app asking the mail address, by LDAP: %+v, want it not wired, told nothing", got)
 	}
 
 	d, h = definition(), household()

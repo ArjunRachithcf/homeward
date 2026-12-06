@@ -286,7 +286,7 @@ func checkLDAP(p *problems, e *LDAPEnv) {
 }
 
 // checkIdentity checks the identity contract an app relies on: one the edge keeps, which it keeps for a guarded app
-// only (#236); the sign-in time only on the contract that has it (#253).
+// only (#236); the sign-in time and the verified mail address only on the contract that has them (#253, #248).
 func checkIdentity(p *problems, id *Identity, methods []SignIn) {
 	if id == nil {
 		return
@@ -296,6 +296,9 @@ func checkIdentity(p *problems, id *Identity, methods []SignIn) {
 	}
 	if id.AuthTime && id.Edge != EdgeIdentityAuthTime {
 		p.add("identity.authTime: the sign-in time is %s's, not %q's", EdgeIdentityAuthTime, id.Edge)
+	}
+	if id.Email && id.Edge != EdgeIdentityAuthTime {
+		p.add("identity.email: the verified mail address is %s's, not %q's", EdgeIdentityAuthTime, id.Edge)
 	}
 	if !slices.ContainsFunc(methods, func(m SignIn) bool { return m.Method == Guard }) {
 		p.add("identity.edge: the edge keeps it for a guarded app: signIn needs the guard")

@@ -317,6 +317,7 @@ func TestTheIdentityProviderContractOnAuthentik(t *testing.T) {
 
 	t.Run("the role mapping names no role when anything is forged, whatever order the outpost writes in (#244)", roleMappingFailsClosed(w))
 	t.Run("the guard names when the person signed in: Authentik's auth_time, which a refresh of the session doesn't move and a new sign-in does (#253)", signInTime(w))
+	t.Run("the guard names the person's mail address only while Homeward's mark names it, never a forged one (#248)", verifiedMail(w))
 	t.Run("drift: a foreign scope mapping on a guard, or Homeward's role mapping changed, shows in the report, and Prepare puts it back (#244)", guardDrift(w, a))
 	t.Run("drift: a guard's header auth, Basic auth, flows, skipped paths, federated tokens, cookie, session or outpost changed show in the report, and Prepare puts them back (#273)", guardSettingsDrift(w, a))
 

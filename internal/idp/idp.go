@@ -64,12 +64,16 @@ func (h Household) Origin() string {
 // URL is a path at the sign-in's origin.
 func (h Household) URL(path string) string { return h.Origin() + path }
 
-// Person is someone in the household account.
+// Person is someone in the household account. MailVerified says their mail address is verified: shown to be theirs,
+// not only typed in (#248). The edge tells an app that asks a verified address only (X-HomersLab-Email). EnsurePerson
+// marks the address verified when it is told so, keeps the mark while the address stays the same, and drops it when
+// the address changes; without a word on it, an address is not verified.
 type Person struct {
-	Username string `json:"username"`
-	Name     string `json:"name"`
-	Mail     string `json:"mail"`
-	Role     Role   `json:"role"`
+	Username     string `json:"username"`
+	Name         string `json:"name"`
+	Mail         string `json:"mail"`
+	MailVerified bool   `json:"mailVerified,omitempty"`
+	Role         Role   `json:"role"`
 }
 
 // Passkey is one of a person's passkeys, as the provider lists it. None of it is secret.

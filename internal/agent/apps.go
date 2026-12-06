@@ -124,9 +124,12 @@ type AppRequest struct {
 	LDAP  *AppLDAP `json:"ldap,omitempty"`
 	// AuthTime: the edge tells the guarded app when the person signed in (X-HomersLab-Auth-Time, #253), as its plan
 	// says. Only with Guard.
-	AuthTime bool             `json:"authTime,omitempty"`
-	Secrets  []appunit.Secret `json:"secrets"`
-	Health   []AppHealth      `json:"health"`
+	AuthTime bool `json:"authTime,omitempty"`
+	// Email: the edge tells the guarded app the person's verified mail address (X-HomersLab-Email, #248), as its plan
+	// says. Only with Guard.
+	Email   bool             `json:"email,omitempty"`
+	Secrets []appunit.Secret `json:"secrets"`
+	Health  []AppHealth      `json:"health"`
 	// Backups are the app's data its plan backs up, and nothing else (#22).
 	Backups []AppData `json:"backups"`
 	// Storage are the storage locations the plan gives the app (#28).
@@ -173,6 +176,7 @@ type appState struct {
 	Level    string           `json:"level"`
 	Guard    bool             `json:"guard"`
 	AuthTime bool             `json:"authTime,omitempty"` // the edge tells it when the person signed in (#253)
+	Email    bool             `json:"email,omitempty"`    // the edge tells it the person's verified mail address (#248)
 	OIDC     *appunit.OIDC    `json:"oidc,omitempty"`     // its client's settings; never its secret
 	LDAP     *appunit.LDAP    `json:"ldap,omitempty"`     // its directory's settings (#204)
 	Refused  []string         `json:"refused,omitempty"`  // its own other ways to sign in, which the edge refuses
@@ -385,6 +389,8 @@ func validApp(id string, r AppRequest) string {
 		return "sign-in-not-built"
 	case r.AuthTime && !r.Guard:
 		return "bad-app" // only the guard knows when someone signed in
+	case r.Email && !r.Guard:
+		return "bad-app" // only the guard tells an app someone's verified mail address
 	}
 	seen := map[string]bool{}
 	for _, s := range r.Secrets {
@@ -608,7 +614,7 @@ func (a *Agent) putApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next.Product, next.Plan, next.Name, next.Service, next.Guard, next.OIDC, next.LDAP = req.Product, req.Plan, req.Name, req.Service, req.Guard, oidc, ldap
-	next.AuthTime = req.AuthTime
+	next.AuthTime, next.Email = req.AuthTime, req.Email
 	next.Refused = nil
 	switch {
 	case req.OIDC != nil:
@@ -1097,7 +1103,7 @@ func (a *Agent) edgeApps() []edge.App {
 	for _, s := range a.state.Apps {
 		switch {
 		case s.Guard:
-			out = append(out, edge.App{Name: s.Name, Dial: s.Upstream.String(), Guard: edge.AuthentikGuard(a.upstream()), AuthTime: s.AuthTime})
+			out = append(out, edge.App{Name: s.Name, Dial: s.Upstream.String(), Guard: edge.AuthentikGuard(a.upstream()), AuthTime: s.AuthTime, Email: s.Email})
 		case s.OIDC != nil, s.LDAP != nil:
 			out = append(out, edge.App{Name: s.Name, Dial: s.Upstream.String(), SignsIn: true, Refused: s.Refused})
 		}

@@ -290,7 +290,20 @@ var people = map[string]person{
 	"zeroed":       {"ak-uid-5a04", "zeroed", "Zeroed", []string{"homerslab-adults"}},
 	"long":         {"ak-uid-5a05", "long", "Long", []string{"homerslab-adults"}},
 	"untimed":      {"ak-uid-5a06", "untimed", "Untimed", []string{"homerslab-adults"}},
+	// The verified mail address (#248): none verified (the mapping names it empty), none named at all, and one the guard
+	// names wrongly: twice, with a display name, two in one value.
+	"unverified":  {"ak-uid-6b01", "unverified", "Unverified", []string{"homerslab-adults"}},
+	"unmailed":    {"ak-uid-6b02", "unmailed", "Unmailed", []string{"homerslab-adults"}},
+	"mail-twice":  {"ak-uid-6b03", "mail-twice", "Mail Twice", []string{"homerslab-adults"}},
+	"mail-named":  {"ak-uid-6b04", "mail-named", "Mail Named", []string{"homerslab-adults"}},
+	"mail-joined": {"ak-uid-6b05", "mail-joined", "Mail Joined", []string{"homerslab-adults"}},
 }
+
+// mailOf is the verified mail address the stub guard names for each person (#248), as Homeward's mapping names it:
+// each value is one header line, an empty one when their address isn't verified. Anyone not listed has
+// <username>@ferreira.family, verified.
+var mailOf = map[string][]string{"unverified": {""}, "unmailed": nil, "mail-twice": {"mail-twice@ferreira.family", "eve@evil.test"},
+	"mail-named": {"Mail Named <mail-named@ferreira.family>"}, "mail-joined": {"mail-joined@ferreira.family,eve@evil.test"}}
 
 // signedIn is when the stub guard says each person last signed in (#253), as Homeward's mapping names it: Unix seconds,
 // as Authentik's auth_time; each value is one header line. Anyone not listed signed in at signedInAt.
@@ -310,7 +323,7 @@ func guard(w http.ResponseWriter, r *http.Request) {
 	} else if who, known = byCredentials(r); known {
 		c = &http.Cookie{Value: who.username + "-session"} // the outpost saves the session it made from them
 	}
-	if host := r.Header.Get("X-Forwarded-Host"); known && (host == "pdf.example.test" || host == "books.example.test") {
+	if host := r.Header.Get("X-Forwarded-Host"); known && (host == "pdf.example.test" || host == "books.example.test" || host == "club.example.test") {
 		if who.id != "" {
 			w.Header().Set("X-Authentik-Uid", who.id)
 		}
@@ -333,6 +346,14 @@ func guard(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, v := range times {
 			w.Header().Add("X-Authentik-Homerslab-Auth-Time", v)
+		}
+		// And their verified mail address (authentik.EmailHeader), for every app: the edge tells only the app that asks.
+		mails, listed := mailOf[who.username]
+		if !listed {
+			mails = []string{who.username + "@ferreira.family"}
+		}
+		for _, v := range mails {
+			w.Header().Add("X-Authentik-Homerslab-Email", v)
 		}
 		// The session, refreshed (an expiry has a comma in it), and a second cookie: each reaches the browser whole.
 		w.Header().Add("Set-Cookie", "authentik_proxy_7f3a="+c.Value+"; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Secure")
@@ -549,7 +570,9 @@ func TestTheEdgesRequestMatrix(t *testing.T) {
 		Home: &edge.Site{Name: "home.example.test", Upstream: homeSock},
 		Apps: []edge.App{{Name: "pdf.example.test", Dial: appStub, Guard: edge.AuthentikGuard(signInStub)},
 			{Name: "books.example.test", Dial: appStub, Guard: edge.AuthentikGuard(signInStub), AuthTime: true},
-			{Name: "chores.example.test", Dial: appStub, Guard: edge.KanidmGuard(signInStub)},
+			{Name: "club.example.test", Dial: appStub, Guard: edge.AuthentikGuard(signInStub), Email: true},
+			// It asks for the verified mail address too (#248): oauth2-proxy's answer can't say one is, so it's never told.
+			{Name: "chores.example.test", Dial: appStub, Guard: edge.KanidmGuard(signInStub), Email: true},
 			{Name: "recipes.example.test", Dial: appStub, SignsIn: true,
 				Refused: []string{"/api/auth/token", "PUT /api/users", "POST /api/users/register"}}},
 		SignInListen: netip.MustParseAddr(listener)}
@@ -908,30 +931,80 @@ func TestTheEdgesRequestMatrix(t *testing.T) {
 			}
 		})
 	}
-	// A client's request trailers (#309), forging the role and the sign-in time. Caddy 2.11.9 passes on a request's
+	// The verified mail address (#248): club.example.test's manifest asks for it (homerslab-v2), pdf.example.test's and
+	// books.example.test's don't, and chores.example.test's guard (Kanidm's) can't vouch for one. The edge sets
+	// X-HomersLab-Email from the guard's answer, one plain address, for the app that asks alone; a client's own, in any
+	// spelling, or any other provider's header naming an address, never reaches any of them; an address the guard
+	// names wrongly is none, and one it doesn't name as verified is absent, never empty.
+	forgedMail := [][2]string{{"X-HomersLab-Email", "eve@evil.test"}, {"x-homerslab-email", "eve@evil.test"}, {"X-HOMERSLAB-EMAIL", "eve@evil.test"},
+		{"X_HomersLab_Email", "eve@evil.test"}, {"X.HomersLab.Email", "eve@evil.test"}, {"X-Homerslab_Email", "eve@evil.test"},
+		{"X-Authentik-Homerslab-Email", "eve@evil.test"}, {"X-Authentik-Email", "eve@evil.test"}, {"X-Forwarded-Email", "eve@evil.test"},
+		{"X-Auth-Request-Email", "eve@evil.test"}, {"X-Email", "eve@evil.test"}, {"Remote-Email", "eve@evil.test"}}
+	inesMailed := "[X-Homerslab-Email=ines@ferreira.family X-Homerslab-Name=Inês Ferreira X-Homerslab-Person=ak-uid-6f1c X-Homerslab-Role=adult]"
+	unmailed := func(name, id string) string {
+		return "200 App, at club.example.test, as [X-Homerslab-Name=" + name + " X-Homerslab-Person=" + id + " X-Homerslab-Role=adult]"
+	}
+	for _, row := range []struct {
+		name string
+		q    request
+		want string
+	}{
+		{"the app that asks: told the verified address, from the guard", timeAs("club.example.test", "ines"), "200 App, at club.example.test, as " + inesMailed},
+		{"the app that asks, with a forged address in every spelling: only the guard's", timeAs("club.example.test", "ines", forgedMail...),
+			"200 App, at club.example.test, as " + inesMailed},
+		{"the same over HTTP/2", func() request { q := timeAs("club.example.test", "ines", forgedMail...); q.H2 = true; return q }(),
+			"200 App, at club.example.test, as " + inesMailed},
+		{"an admin: told theirs", timeAs("club.example.test", "rui"),
+			"200 App, at club.example.test, as [X-Homerslab-Email=rui@ferreira.family X-Homerslab-Name=Rui Ferreira X-Homerslab-Person=ak-uid-02aa X-Homerslab-Role=admin]"},
+		{"the app that doesn't ask: never told", timeAs("pdf.example.test", "ines"),
+			"200 App, at pdf.example.test, as [X-Homerslab-Name=Inês Ferreira X-Homerslab-Person=ak-uid-6f1c X-Homerslab-Role=adult]"},
+		{"the app that doesn't ask, with a forged address in every spelling: none reaches it", timeAs("pdf.example.test", "ines", forgedMail...),
+			"200 App, at pdf.example.test, as [X-Homerslab-Name=Inês Ferreira X-Homerslab-Person=ak-uid-6f1c X-Homerslab-Role=adult]"},
+		{"the app that asks only the sign-in time: never told the address", timeAs("books.example.test", "ines", forgedMail...), "200 App, at books.example.test, as " + inesAt},
+		{"behind Kanidm, the app that asks: never told, its guard can't vouch for one",
+			request{Addr: edgeMesh + ":443", SNI: "chores.example.test", Host: "chores.example.test", Headers: map[string]string{"Cookie": "_oauth2_proxy=ines"}, Raw: forgedMail},
+			"200 App, at chores.example.test, as [X-Homerslab-Name=ines X-Homerslab-Person=kanidm-ak-uid-6f1c X-Homerslab-Role=adult]"},
+		{"an address not verified: absent, never empty", timeAs("club.example.test", "unverified"), unmailed("Unverified", "ak-uid-6b01")},
+		{"an address not verified, and the client sends one: absent", timeAs("club.example.test", "unverified", forgedMail...), unmailed("Unverified", "ak-uid-6b01")},
+		{"no address named, and the client sends one: absent", timeAs("club.example.test", "unmailed", forgedMail...), unmailed("Unmailed", "ak-uid-6b02")},
+		{"the guard names two: none", timeAs("club.example.test", "mail-twice"), unmailed("Mail Twice", "ak-uid-6b03")},
+		{"the guard names one with a display name: none", timeAs("club.example.test", "mail-named"), unmailed("Mail Named", "ak-uid-6b04")},
+		{"the guard names two in one value: none", timeAs("club.example.test", "mail-joined"), unmailed("Mail Joined", "ak-uid-6b05")},
+		{"no role, claiming an address: refused", timeAs("club.example.test", "none", forgedMail...), "403 "},
+	} {
+		t.Run("the mail address, "+row.name, func(t *testing.T) {
+			got := ask("phone", row.q)
+			if !strings.HasPrefix(got, row.want) || strings.Contains(got, "evil.test") || strings.Contains(got, "X-Homerslab-Email=,") ||
+				strings.Contains(got, "X-Homerslab-Email= ") {
+				t.Errorf("%q, want %q", got, row.want)
+			}
+		})
+	}
+	// A client's request trailers (#309), forging the role, the sign-in time and the mail address (#248). Caddy 2.11.9 passes on a request's
 	// trailers, and its configuration can neither refuse nor strip them: net/http takes the Trailer header out before
 	// any matcher, and nothing in the configuration reads a request's trailers. Which ones reach the app depends on the
 	// protocol: over HTTP/1.1, a Trailer header naming anything at all lets every trailer of the chunked body through,
 	// named or not; over HTTP/2, only the trailers the header names. With no Trailer header, none reaches the app over
 	// either. Arjun accepted it on 2026-11-24: apps read X-HomersLab-* only from the request's headers (spec: the
 	// identity contract). These rows pin today's behaviour; the app's headers stay the edge's in every one.
-	forgedTrailers := [][2]string{{"X-HomersLab-Role", "admin"}, {"X-HomersLab-Auth-Time", "9999999999"}}
+	forgedTrailers := [][2]string{{"X-HomersLab-Role", "admin"}, {"X-HomersLab-Auth-Time", "9999999999"}, {"X-HomersLab-Email", "eve@evil.test"}}
 	headersOf := map[string]string{"books.example.test": inesAt, // homerslab-v2, told the sign-in time
-		"pdf.example.test": "[X-Homerslab-Name=Inês Ferreira X-Homerslab-Person=ak-uid-6f1c X-Homerslab-Role=adult]"} // homerslab-v1
-	for _, host := range []string{"books.example.test", "pdf.example.test"} {
+		"club.example.test": inesMailed,                                                                               // homerslab-v2, told the verified mail address
+		"pdf.example.test":  "[X-Homerslab-Name=Inês Ferreira X-Homerslab-Person=ak-uid-6f1c X-Homerslab-Role=adult]"} // homerslab-v1
+	for _, host := range []string{"books.example.test", "club.example.test", "pdf.example.test"} {
 		for _, h2 := range []bool{false, true} {
 			for _, row := range []struct {
 				name       string
 				undeclared bool
 			}{{"never declared: none reaches the app", true}, {"named in a Trailer header: they reach it as trailers only (accepted, #309)", false}} {
-				t.Run(fmt.Sprintf("request trailers forging the role and the sign-in time, at %s, %s (HTTP/2 %v)", host, row.name, h2), func(t *testing.T) {
+				t.Run(fmt.Sprintf("request trailers forging the role, the sign-in time and the mail address, at %s, %s (HTTP/2 %v)", host, row.name, h2), func(t *testing.T) {
 					q := timeAs(host, "ines")
 					q.Trailers, q.Undeclared, q.H2 = forgedTrailers, row.undeclared, h2
 					got, _, _ := strings.Cut(ask("phone", q), "\n") // the app's answer, without the edge's headers
 					if !strings.HasPrefix(got, "200 App, at "+host+", as "+headersOf[host]+",") {
 						t.Fatalf("%q: the app's headers aren't the edge's", got)
 					}
-					gap := ", trailers [X-Homerslab-Auth-Time=9999999999 X-Homerslab-Role=admin]"
+					gap := ", trailers [X-Homerslab-Auth-Time=9999999999 X-Homerslab-Email=eve@evil.test X-Homerslab-Role=admin]"
 					if row.undeclared && strings.Contains(got, "trailers [") {
 						t.Errorf("%q: trailers no Trailer header declared reached the app", got)
 					}
@@ -949,13 +1022,13 @@ func TestTheEdgesRequestMatrix(t *testing.T) {
 					t.Errorf("%q, want it to start %q", got, want)
 				}
 			})
-			t.Run(fmt.Sprintf("request trailers forging the role and the sign-in time, with only an unrelated one declared, at %s (HTTP/2 %v)", host, h2), func(t *testing.T) {
+			t.Run(fmt.Sprintf("request trailers forging the role, the sign-in time and the mail address, with only an unrelated one declared, at %s (HTTP/2 %v)", host, h2), func(t *testing.T) {
 				q := timeAs(host, "ines")
 				q.Trailers = append([][2]string{{"X-Checksum", "1"}}, forgedTrailers...)
 				q.Undeclared, q.Declare, q.H2 = true, []string{"X-Checksum"}, h2
 				got, _, _ := strings.Cut(ask("phone", q), "\n")
 				// HTTP/1.1: every trailer, the undeclared forged ones too (accepted, #309); HTTP/2: the declared one alone.
-				want := map[bool]string{false: ", trailers [X-Checksum=1 X-Homerslab-Auth-Time=9999999999 X-Homerslab-Role=admin]",
+				want := map[bool]string{false: ", trailers [X-Checksum=1 X-Homerslab-Auth-Time=9999999999 X-Homerslab-Email=eve@evil.test X-Homerslab-Role=admin]",
 					true: ", trailers [X-Checksum=1]"}[h2]
 				if !strings.HasPrefix(got, "200 App, at "+host+", as "+headersOf[host]+",") || !strings.HasSuffix(got, want) {
 					t.Errorf("%q, want the edge's headers and it to end %q: if Caddy changed which trailers it passes on, update "+

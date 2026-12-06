@@ -506,3 +506,88 @@ func signInTime(w *world) func(*testing.T) {
 		w.raw(t, w.own, "PATCH", fmt.Sprintf("/api/v3/core/users/%d/", ana), map[string]any{"attributes": map[string]any{}}, nil)
 	}
 }
+
+// verifiedMail is the mail address Homeward's mapping names in the guard's answer (#248), which the edge passes as
+// X-HomersLab-Email to an app that asks: the person's address only while their own mark names it, since Authentik
+// verifies no address itself. An address nobody verified, an address changed after it was, a mark in a group's
+// attributes, or no role (an attribute forging the header) names none.
+func verifiedMail(w *world) func(*testing.T) {
+	return func(t *testing.T) {
+		if edge.AuthentikGuard("").Email != authentik.EmailHeader {
+			t.Fatalf("the edge reads the verified mail address from %s, the guard names it in %s", edge.AuthentikGuard("").Email, authentik.EmailHeader)
+		}
+		ctx, p := context.Background(), w.provider
+		mel := idp.Person{Username: "mel", Name: "Mel", Mail: "mel@ferreira.family", Role: idp.Adult}
+		if err := p.EnsurePerson(ctx, mel); err != nil {
+			t.Fatal(err)
+		}
+		link, err := p.EnrolmentLink(ctx, "mel")
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := webauthntest.New(household.Origin())
+		if _, err := w.Browser(t, key).Enrol(t, link); err != nil {
+			t.Fatal(err)
+		}
+		pdf := "pdf." + household.Domain // the adults' guarded app, from the suite
+		named := func(how string) []string {
+			t.Helper()
+			status, h := w.passGuard(t, key, "mel", pdf)
+			if status/100 != 2 || h.Get(authentik.RoleHeader) != string(idp.Adult) {
+				t.Fatalf("%s: %d, role %q: want 2xx, adult", how, status, h.Get(authentik.RoleHeader))
+			}
+			var out []string
+			for _, v := range h.Values(authentik.EmailHeader) {
+				if v != "" {
+					out = append(out, v)
+				}
+			}
+			return out
+		}
+
+		if got := named("an address nobody verified"); len(got) != 0 {
+			t.Errorf("an address nobody verified: the guard names %q, want none", got)
+		}
+		mel.MailVerified = true
+		if err := p.EnsurePerson(ctx, mel); err != nil {
+			t.Fatal(err)
+		}
+		if got := named("a verified address"); !slices.Equal(got, []string{"mel@ferreira.family"}) {
+			t.Errorf("a verified address: the guard names %q, want mel@ferreira.family once", got)
+		}
+
+		path := fmt.Sprintf("/api/v3/core/users/%d/", w.userPK(t, "mel"))
+		// The address changed in Authentik's console: the mark names another, and nobody verified this one.
+		w.raw(t, w.own, "PATCH", path, map[string]any{"email": "mel@elsewhere.example"}, nil)
+		if h := w.evaluate(t, "mel"); h[authentik.EmailHeader] != "" || h[authentik.RoleHeader] != string(idp.Adult) {
+			t.Errorf("an address changed after it was verified: %v, want the role and no address", h)
+		}
+		w.raw(t, w.own, "PATCH", path, map[string]any{"email": "mel@ferreira.family"}, nil)
+		if h := w.evaluate(t, "mel"); h[authentik.EmailHeader] != "mel@ferreira.family" {
+			t.Errorf("the verified address back: %v, want it named", h)
+		}
+		// A mark in a group's attributes is not the person's: no address.
+		w.raw(t, w.own, "PATCH", path, map[string]any{"attributes": map[string]any{}}, nil)
+		var club struct {
+			PK string `json:"pk"`
+		}
+		w.raw(t, w.own, "POST", "/api/v3/core/groups/", map[string]any{"name": "the-club", "users": []int{w.userPK(t, "mel")},
+			"attributes": map[string]any{authentik.MailVerifiedAttribute: "mel@ferreira.family"}}, &club)
+		if h := w.evaluate(t, "mel"); h[authentik.EmailHeader] != "" {
+			t.Errorf("a mark in a group's attributes: %v, want no address", h)
+		}
+		w.raw(t, w.own, "DELETE", "/api/v3/core/groups/"+club.PK+"/", nil, nil)
+		// Verified again, and an attribute naming an address in Authentik's spelling or another: the mapping fails closed,
+		// with no role and no address, never the forged one.
+		w.raw(t, w.own, "PATCH", path, map[string]any{"attributes": map[string]any{authentik.MailVerifiedAttribute: "mel@ferreira.family"}}, nil)
+		for _, name := range []string{authentik.EmailHeader, "x_authentik_homerslab_email"} {
+			w.raw(t, w.own, "PATCH", path, map[string]any{"attributes": map[string]any{authentik.MailVerifiedAttribute: "mel@ferreira.family",
+				"additionalHeaders": map[string]any{name: "eve@evil.test"}}}, nil)
+			status, h := w.passGuard(t, key, "mel", pdf)
+			if status/100 == 2 && (h.Get(authentik.RoleHeader) != "" || h.Get(authentik.EmailHeader) != "" || strings.Contains(fmt.Sprint(h), "evil.test")) {
+				t.Errorf("an attribute %s: %d, role %q, headers %v: want no role, no address and nothing forged", name, status, h.Get(authentik.RoleHeader), h)
+			}
+		}
+		w.raw(t, w.own, "PATCH", path, map[string]any{"attributes": map[string]any{}}, nil)
+	}
+}

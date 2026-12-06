@@ -164,7 +164,9 @@ func TestTheLoaderRefusesADefinitionOutsideTheSchema(t *testing.T) {
 		// The identity contract an app relies on is one the edge keeps, for a guarded app (#236).
 		"an identity contract the edge doesn't keep": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v3"), "identity.edge"},
 		// The sign-in time is homerslab-v2's (#253): an app on homerslab-v1 can't ask for it.
-		"the sign-in time on homerslab-v1":      {replace(everything, "edge: homerslab-v1", "edge: homerslab-v1\n  authTime: true"), "identity.authTime"},
+		"the sign-in time on homerslab-v1": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v1\n  authTime: true"), "identity.authTime"},
+		// So is the verified mail address (#248).
+		"the mail address on homerslab-v1":      {replace(everything, "edge: homerslab-v1", "edge: homerslab-v1\n  email: true"), "identity.email"},
 		"an empty identity contract":            {replace(everything, "edge: homerslab-v1", "edge: \"\""), "identity.edge"},
 		"the identity contract without a guard": {replace(everything, "  - method: guard\n", ""), "identity.edge"},
 		"a sign-in method twice":                {replace(everything, "method: ldap", "method: oidc"), "signIn"},
@@ -306,8 +308,8 @@ func TestTheIdentityContractIsTheEdges(t *testing.T) {
 	}
 }
 
-// An app on homerslab-v2 may ask the edge when the person last signed in (#253); one that doesn't ask, on either
-// contract, is never told.
+// An app on homerslab-v2 may ask the edge when the person last signed in (#253), and for their verified mail address
+// (#248); one that doesn't ask, on either contract, is never told.
 func TestAnAppMayAskTheEdgeWhenThePersonSignedIn(t *testing.T) {
 	testenv.Isolate(t)
 	for name, c := range map[string]struct {
@@ -318,6 +320,11 @@ func TestAnAppMayAskTheEdgeWhenThePersonSignedIn(t *testing.T) {
 		"homerslab-v2, not asking":    {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2"), catalog.Identity{Edge: "homerslab-v2"}},
 		"homerslab-v2, asking":        {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2\n  authTime: true"), catalog.Identity{Edge: "homerslab-v2", AuthTime: true}},
 		"homerslab-v2, saying it not": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2\n  authTime: false"), catalog.Identity{Edge: "homerslab-v2"}},
+		// The verified mail address (#248), on its own or with the sign-in time.
+		"homerslab-v2, asking the mail address": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2\n  email: true"), catalog.Identity{Edge: "homerslab-v2", Email: true}},
+		"homerslab-v2, asking both": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2\n  authTime: true\n  email: true"),
+			catalog.Identity{Edge: "homerslab-v2", AuthTime: true, Email: true}},
+		"homerslab-v2, not asking the mail address": {replace(everything, "edge: homerslab-v1", "edge: homerslab-v2\n  email: false"), catalog.Identity{Edge: "homerslab-v2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cat, err := catalog.Load(fixture(t, c.edit))

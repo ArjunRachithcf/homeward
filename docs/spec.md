@@ -481,6 +481,27 @@ Stories 120–121 are decided in #87.
       session's sign-in, so a new token on the same session keeps it; it names none without a role, so a forged
       attribute fails it closed with the role. Kanidm behind oauth2-proxy names none yet: an app that asks gets a plan
       that isn't wired there, never a promise the edge can't keep.
+  - **`homerslab-v2` also has the verified mail address** (#248), for an app whose manifest asks for it
+    (`identity: {edge: homerslab-v2, email: true}`) and no other (data minimisation), on its own or with `authTime`:
+    - `X-HomersLab-Email` is the person's mail address once their identity provider has marked it verified: shown to
+      be theirs, not only typed in. It is there with a verified address, or absent: never empty, never an address
+      nobody verified. An app matching it (a mail domain, say) treats absent as "no verified address", never as a
+      reason to ask the person for one;
+    - the edge sets it from its guard's answer alone, after deleting the client's (as every `X-HomersLab-*` header, and
+      every provider's own address header: `X-Authentik-Email`, `X-Auth-Request-Email`, `X-Forwarded-Email`). An answer
+      that names anything but one plain ASCII address (two of them, a display name, quotes, a space, an address
+      literal, an internationalised address) sets none. Like the other headers, the app reads it from the request's
+      headers only, never its trailers (#309);
+    - with Authentik, Homeward's scope mapping names it only while the person's own attribute
+      `homerslab_mail_verified` names their current address: Authentik verifies no address itself (its own email scope
+      says `email_verified: false`), so the mark is Homeward's. `EnsurePerson` writes it when told the address is
+      verified, keeps it while the address stays the same, and drops it when the address changes; an address changed
+      anywhere else no longer matches it. A group's attributes never count, and without a role (a forged attribute)
+      it names none. No path verifies an address yet (sending a code to it, or the enrolment link by mail): until one
+      does, nobody's address is passed on;
+    - Kanidm behind oauth2-proxy names none: its `X-Auth-Request-Email` is the ID token's address, which oauth2-proxy
+      accepts unless the token says outright that it is unverified. The plan of an app that asks stays wired there
+      (absent is a state the app keeps anyway) and doesn't say it's told.
   - **Apps are same-site with Admin and the sign-in**, so the edge keeps their cookies apart (#83):
     - it strips the guard's own cookie from the request before proxying to the app;
     - it drops any `Set-Cookie` in an app's response whose `Domain` is a household domain, unless the app's manifest
@@ -637,7 +658,8 @@ One folder per app: a manifest, a plain compose file (none for a host app), icon
 - **sign-in methods**, in order of preference, with their settings;
 - **the identity contract** the app relies on, `identity: {edge: homerslab-v1}`: only for an app with the guard among
   its sign-in methods; the install plan of a guarded app shows it (#236). `edge: homerslab-v2` with `authTime: true`
-  also asks when the person last signed in (#253), which the plan shows too; `authTime` needs `homerslab-v2`;
+  also asks when the person last signed in (#253), which the plan shows too; `authTime` needs `homerslab-v2`, and so
+  does `email: true`, which asks for the person's verified mail address (#248), shown in the plan too;
 - **names and exposure**: the default exposure, whether a public path is allowed, and a cookie for the whole domain
   where the app truly needs one (#83);
 - **audience**: the default audience, and the kid view;
@@ -1497,3 +1519,4 @@ Every answer of the grilling (2026-11-09) and where it lives:
 | 191 | Nobody in the admins' group binds over LDAP, whatever the credential (a policy on every bind flow, by the group's id, direct membership, guarded by the drift check); an Authentik superuser who isn't Homeward's admin is refused the same way; nobody holding anything but passkeys is made an admin (decided by default) | Adapter contracts (#292) |
 | 192 | The identity contract `homerslab-v2`: the edge tells an app that asks (`identity.authTime`) when the person last signed in, `X-HomersLab-Auth-Time`, the provider's `auth_time`, which a session's refresh doesn't move (decided by default) | Modules → Edge; The app definition (#253) |
 | 193 | Apps read `X-HomersLab-*` only from headers; a client's request trailers reach an app (over HTTP/1.1 all of them once a `Trailer` header names any, over HTTP/2 the named ones; Caddy 2.11.9 can't refuse or strip them in its configuration), accepted (Arjun, 2026-11-24), pinned by the request matrix; an app refuses a sign-in time in the future | Modules → Edge (#309) |
+| 194 | `homerslab-v2`'s verified mail address: the edge tells an app that asks (`identity.email`) the person's address in `X-HomersLab-Email`, only once the identity provider marks it verified (with Authentik, Homeward's own mark on the person, bound to the address), absent otherwise, never empty; Kanidm's oauth2-proxy names none (decided by default) | Modules → Edge; The app definition (#248) |

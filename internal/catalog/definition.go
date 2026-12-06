@@ -182,13 +182,19 @@ const (
 // AuthTime, homerslab-v2's alone (#253), asks the edge for X-HomersLab-Auth-Time too: when the person last signed in
 // (authenticated, not when their session was last refreshed), as the identity provider's auth_time, in Unix seconds,
 // so the app can ask for a recent sign-in before a risky change. An app that doesn't ask is never told.
+//
+// Email, homerslab-v2's too (#248), asks the edge for X-HomersLab-Email: the person's mail address, only once their
+// identity provider has marked it verified, and absent otherwise (never empty, never an unverified one), so the app can
+// match it, a mail domain say, without asking the person. An app that doesn't ask is never told (data minimisation).
 type Identity struct {
 	Edge     string `yaml:"edge" json:"edge"`
 	AuthTime bool   `yaml:"authTime" json:"authTime,omitempty"`
+	Email    bool   `yaml:"email" json:"email,omitempty"`
 }
 
 // EdgeIdentity and EdgeIdentityAuthTime are the identity contracts the edge keeps (edge.Contract,
-// edge.ContractAuthTime): homerslab-v2 is homerslab-v1 with the sign-in time an app may ask for.
+// edge.ContractAuthTime): homerslab-v2 is homerslab-v1 with the sign-in time and the verified mail address an app may
+// ask for.
 const (
 	EdgeIdentity         = "homerslab-v1"
 	EdgeIdentityAuthTime = "homerslab-v2"
