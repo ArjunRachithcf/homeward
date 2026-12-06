@@ -1435,7 +1435,7 @@
                                     {
                                       "vars_regexp": {
                                         "{http.reverse_proxy.header.X-Authentik-Homerslab-Email}": {
-                                          "pattern": "^[A-Za-z0-9.!#$%&'*+/=?^_~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+                                          "pattern": "^[A-Za-z0-9!#$%&'*+/=?^_~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.){1,8}[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
                                         }
                                       }
                                     }

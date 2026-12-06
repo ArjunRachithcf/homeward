@@ -936,8 +936,13 @@ func TestMailAddressTakesOnePlainAddressOnly(t *testing.T) {
 		"ines@exämple.test":                         false,
 		"{http.request.host}@example.test":          false, // a placeholder's braces
 		"ines;x@example.test":                       false,
-		strings.Repeat("a", 65) + "@example.test":   false, // a local part over 64
-		strings.Repeat("a", 64) + "@example.test":   true,
+		".ines@example.test":                        false, // a dot at either end of the local part, or twice
+		"ines.@example.test":                        false,
+		"in..es@example.test":                       false,
+		"ines@127.0.0.1":                            false, // an address in numbers
+		"ines@example.123":                          false,
+		"ines@a.b.c.d.e.f.g.h.example.test":         false, // ten labels
+		"ines@a.b.c.d.e.f.g.example.test":           true,
 		"ines@" + strings.Repeat("a", 64) + ".test": false, // a label over 63
 		"ines@" + strings.Repeat("a", 63) + ".test": true,
 	} {

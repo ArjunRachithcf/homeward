@@ -611,12 +611,13 @@ func identity(g *Guard, authTime, email bool) []obj {
 // UnixSeconds is a sign-in time the edge passes on: digits only, no sign, no leading zero, at most twelve of them.
 const UnixSeconds = `^[1-9][0-9]{0,11}$`
 
-// MailAddress is a mail address the edge passes on (#248): one plain address, ASCII only. Its local part is at most 64
-// of the characters of an unquoted one, without the braces of a placeholder, a backtick or a bar; its domain is two or
-// more labels of letters, digits and dashes, none starting or ending with a dash, none over 63. No display name, no
-// quotes, no space, comma or line break: a header sent twice reads as two joined by a comma, and sets none. An address
-// outside it (an internationalised one, an address literal) is not passed on, rather than passed on changed.
-const MailAddress = `^[A-Za-z0-9.!#$%&'*+/=?^_~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`
+// MailAddress is a mail address the edge passes on (#248): one plain address, ASCII only. Its local part is a dot-atom
+// (no dot at either end, none twice in a row) of the characters of an unquoted one, without the braces of a
+// placeholder, a backtick or a bar; its domain is two to nine labels of letters, digits and dashes, none starting or
+// ending with a dash, none over 63, the last starting with a letter (so never an address in numbers). No display name,
+// no quotes, no space, comma or line break: a header sent twice reads as two joined by a comma, and sets none. An
+// address outside it (an internationalised one, an address literal) is not passed on, rather than passed on changed.
+const MailAddress = `^[A-Za-z0-9!#$%&'*+/=?^_~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,8}[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`
 
 // parents are the household's domains and every domain above them, quoted for a regular expression, in order.
 func parents(domains []string) []string {
