@@ -486,7 +486,8 @@ Stories 120–121 are decided in #87.
     - `X-HomersLab-Email` is the person's mail address once their identity provider has marked it verified: shown to
       be theirs, not only typed in. It is there with a verified address, or absent: never empty, never an address
       nobody verified. An app matching it (a mail domain, say) treats absent as "no verified address", never as a
-      reason to ask the person for one;
+      reason to ask the person for one. The edge passes the address as the provider holds it, in any case: an app
+      compares it, or its domain, without regard to case (`Ana@Ferreira.FAMILY` is at `ferreira.family`);
     - the edge sets it from its guard's answer alone, after deleting the client's (as every `X-HomersLab-*` header, and
       every provider's own address header: `X-Authentik-Email`, `X-Auth-Request-Email`, `X-Forwarded-Email`). An answer
       that names anything but one plain ASCII address (two of them, a display name, quotes, a space, an address
@@ -494,9 +495,15 @@ Stories 120–121 are decided in #87.
       headers only, never its trailers (#309);
     - with Authentik, Homeward's scope mapping names it only while the person's own attribute
       `homerslab_mail_verified` names their current address: Authentik verifies no address itself (its own email scope
-      says `email_verified: false`), so the mark is Homeward's. `EnsurePerson` writes it when told the address is
-      verified, keeps it while the address stays the same, and drops it when the address changes; an address changed
-      anywhere else no longer matches it. A group's attributes never count, and without a role (a forged attribute)
+      says `email_verified: false`), so the mark is Homeward's. Only `MarkMailVerified` writes it, and only for the
+      address the person has now; `idp.Person.MailVerified` is read-only (`People` says it, it never travels as JSON,
+      and `EnsurePerson` never reads it), so a person read back, edited and ensured again can't mark a new address.
+      `EnsurePerson` keeps a mark only while the address is unchanged and drops it otherwise; an address changed
+      anywhere else no longer matches it. The mark is written on the attributes as they are just before the write and
+      checked after it, once more if another write came between; Authentik replaces attributes whole with no
+      conditional write, so another attribute changed in that moment can still be lost (nothing of Homeward's writes
+      them). Nobody marks their own address: a household person's own API token can't change their account, and
+      Authentik's user-settings flow refuses them (the contract suite pins both). A group's attributes never count, and without a role (a forged attribute)
       it names none. No path verifies an address yet (sending a code to it, or the enrolment link by mail): until one
       does, nobody's address is passed on;
     - Kanidm behind oauth2-proxy names none: its `X-Auth-Request-Email` is the ID token's address, which oauth2-proxy

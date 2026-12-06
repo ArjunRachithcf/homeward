@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -548,8 +549,19 @@ func verifiedMail(w *world) func(*testing.T) {
 		if got := named("an address nobody verified"); len(got) != 0 {
 			t.Errorf("an address nobody verified: the guard names %q, want none", got)
 		}
+		// A Person saying its address is verified marks nothing: only the explicit writer does.
 		mel.MailVerified = true
 		if err := p.EnsurePerson(ctx, mel); err != nil {
+			t.Fatal(err)
+		}
+		if h := w.evaluate(t, "mel"); h[authentik.EmailHeader] != "" {
+			t.Errorf("EnsurePerson told the address is verified: %v, want no address", h)
+		}
+		var marker idp.MailMarker = p
+		if err := marker.MarkMailVerified(ctx, "mel", "mel@elsewhere.example"); !errors.Is(err, idp.ErrMailChanged) {
+			t.Errorf("marking an address that isn't mel's: %v, want ErrMailChanged", err)
+		}
+		if err := marker.MarkMailVerified(ctx, "mel", "mel@ferreira.family"); err != nil {
 			t.Fatal(err)
 		}
 		if got := named("a verified address"); !slices.Equal(got, []string{"mel@ferreira.family"}) {
@@ -589,5 +601,40 @@ func verifiedMail(w *world) func(*testing.T) {
 			}
 		}
 		w.raw(t, w.own, "PATCH", path, map[string]any{"attributes": map[string]any{}}, nil)
+
+		// Nobody marks their own address (#248's review): their own API token can't change their account, and
+		// Authentik's user-settings flow, which would write a prompt's attributes.* fields, refuses the household's
+		// people. Pinned here across Authentik upgrades.
+		mine := "homerslab-test-mel-api"
+		w.raw(t, w.own, "POST", "/api/v3/core/tokens/", map[string]any{"identifier": mine, "user": w.userPK(t, "mel"), "intent": "api",
+			"expiring": true, "expires": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}, nil)
+		var k struct {
+			Key string `json:"key"`
+		}
+		w.raw(t, w.own, "GET", "/api/v3/core/tokens/"+mine+"/view_key/", nil, &k)
+		forge := map[string]any{"attributes": map[string]any{authentik.MailVerifiedAttribute: "mel@ferreira.family"}, "email": "mel@ferreira.family"}
+		status, body := w.do(t, idp.Secret(k.Key), "PATCH", path, forge)
+		if status != http.StatusForbidden && status != http.StatusNotFound {
+			t.Errorf("mel's own token changing mel's account: %d %s, want 403 (or 404: not even seen)", status, body)
+		}
+		w.raw(t, w.own, "DELETE", "/api/v3/core/tokens/"+mine+"/", nil, nil)
+
+		b := w.Browser(t, key).(*browser)
+		if _, err := b.flow(t, authentik.SignInFlow, "", "mel", idptest.Factors{}); err != nil {
+			t.Fatalf("mel's passkey sign-in: %v", err)
+		}
+		const settings = "default-user-settings-flow"
+		ch := w.executor(t, b.c, settings, "", nil)
+		if ch["component"] == "ak-stage-prompt" {
+			ch = w.executor(t, b.c, settings, "", map[string]any{"component": "ak-stage-prompt", "username": "mel", "name": "Mel",
+				"email": "mel@ferreira.family", "attributes.settings.locale": "", "attributes." + authentik.MailVerifiedAttribute: "mel@ferreira.family",
+				authentik.MailVerifiedAttribute: "mel@ferreira.family"})
+		}
+		if ch["component"] != "ak-stage-access-denied" {
+			t.Errorf("mel in Authentik's user-settings flow: %v, want access denied", ch)
+		}
+		if h := w.evaluate(t, "mel"); h[authentik.EmailHeader] != "" {
+			t.Errorf("after mel's own attempts: %v, want no address", h)
+		}
 	}
 }

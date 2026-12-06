@@ -977,13 +977,7 @@ func (a *Authentik) EnsurePerson(ctx context.Context, p idp.Person) error {
 	body := map[string]any{"username": p.Username, "name": p.Name, "email": p.Mail, "is_active": true, "type": "internal", "path": userPath}
 	if u == nil {
 		body["groups"] = []string{want}
-		if p.MailVerified && p.Mail != "" {
-			body["attributes"] = map[string]any{MailVerifiedAttribute: p.Mail}
-		}
-		return a.api.call(ctx, http.MethodPost, "/core/users/", body, nil)
-	}
-	if attrs, changed := markMail(u.Attrs, p); changed {
-		body["attributes"] = attrs
+		return a.api.call(ctx, http.MethodPost, "/core/users/", body, nil) // no mark: nobody verified the address
 	}
 	// Made an admin: refused while they hold anything but passkeys (#292), an app password that binds among them
 	// (#281), before anything changes. An admin already isn't refused here, whatever they hold: their step-up is, with
@@ -1014,8 +1008,18 @@ func (a *Authentik) EnsurePerson(ctx context.Context, p idp.Person) error {
 		}
 	}
 	body["groups"] = keep
-	if err := a.api.call(ctx, http.MethodPatch, fmt.Sprintf("/core/users/%d/", u.PK), body, nil); err != nil || p.Role != idp.Admin {
+	if err := a.api.call(ctx, http.MethodPatch, fmt.Sprintf("/core/users/%d/", u.PK), body, nil); err != nil {
 		return err
+	}
+	// The mail mark (#248): kept only while the address is the one it names, the same as before this call; any other
+	// mark goes. The address is changed first: a mark naming the old one never matches the new (the mapping compares).
+	if marked, has := u.Attrs[MailVerifiedAttribute]; has && (p.Mail == "" || p.Mail != u.Email || marked != p.Mail) {
+		if err := a.setMailMark(ctx, u.PK, ""); err != nil {
+			return err
+		}
+	}
+	if p.Role != idp.Admin {
+		return nil
 	}
 	// One made at the same moment (AppPassword reads the role after making it, this the app passwords after the
 	// change, so one of the two sees the other's): an admin now, so it ends. For every admin, not only one just
@@ -1033,28 +1037,55 @@ func (a *Authentik) EnsurePerson(ctx context.Context, p idp.Person) error {
 // own email scope says email_verified false for everyone. Only the person's own attributes count, never a group's.
 const MailVerifiedAttribute = "homerslab_mail_verified"
 
-// markMail is a person's attributes with the mail mark as EnsurePerson leaves it, and whether that changed anything:
-// the address when the person is told verified, kept while it still names their address, gone otherwise. Their other
-// attributes are kept as they are.
-func markMail(attrs map[string]any, p idp.Person) (map[string]any, bool) {
-	marked, has := attrs[MailVerifiedAttribute]
-	want := ""
-	if p.Mail != "" && (p.MailVerified || marked == p.Mail) {
-		want = p.Mail
+// MarkMailVerified marks the person's mail address verified (idp.MailMarker, #248): only the address they have now.
+func (a *Authentik) MarkMailVerified(ctx context.Context, username, address string) error {
+	u, err := a.person(ctx, username)
+	if err != nil {
+		return err
 	}
-	if want == "" && !has || has && marked == want {
-		return attrs, false
+	if address == "" || address != u.Email {
+		return fmt.Errorf("authentik: %s: %w", username, idp.ErrMailChanged)
 	}
-	out := maps.Clone(attrs)
-	if out == nil {
-		out = map[string]any{}
+	return a.setMailMark(ctx, u.PK, address)
+}
+
+// setMailMark writes the person's mail mark: the address, or none when it is empty. Authentik replaces a person's
+// attributes whole and has no conditional write, so the attributes are read again just before the write, keeping
+// every other one as it is then, and read once more after it: when the mark isn't as written (another write came
+// between), it is written once more on what is there then. A change to another attribute made in the moment between
+// that read and the write is still lost: Authentik offers no way to refuse it, and nothing of Homeward's writes them.
+// The mark holds the address it vouches for, so a lost or late write never makes another address verified.
+func setMailMark(ctx context.Context, a *api, pk int, address string) error {
+	path := fmt.Sprintf("/core/users/%d/", pk)
+	for try := 0; ; try++ {
+		var u user
+		if err := a.call(ctx, http.MethodGet, path, nil, &u); err != nil {
+			return err
+		}
+		marked, has := u.Attrs[MailVerifiedAttribute]
+		if address == "" && !has || address != "" && marked == address {
+			return nil
+		}
+		if try == 2 {
+			return fmt.Errorf("authentik: the mail mark of user %d changed while it was written", pk)
+		}
+		attrs := maps.Clone(u.Attrs)
+		if attrs == nil {
+			attrs = map[string]any{}
+		}
+		if address == "" {
+			delete(attrs, MailVerifiedAttribute)
+		} else {
+			attrs[MailVerifiedAttribute] = address
+		}
+		if err := a.call(ctx, http.MethodPatch, path, map[string]any{"attributes": attrs}, nil); err != nil {
+			return err
+		}
 	}
-	if want == "" {
-		delete(out, MailVerifiedAttribute)
-	} else {
-		out[MailVerifiedAttribute] = want
-	}
-	return out, true
+}
+
+func (a *Authentik) setMailMark(ctx context.Context, pk int, address string) error {
+	return setMailMark(ctx, a.api, pk, address)
 }
 
 // mailVerified says the account's mail address is verified: its mark names it (MailVerifiedAttribute).
@@ -2008,3 +2039,6 @@ func (a *Authentik) Report(ctx context.Context) (idp.Report, error) {
 	r.FirstAdminOff = (ak == nil || !ak.IsActive) && (f == nil || f.Authentication == "require_superuser" && f.PolicyEngineMode == "all")
 	return r, nil
 }
+
+// Authentik marks a mail address verified (#248).
+var _ idp.MailMarker = (*Authentik)(nil)
