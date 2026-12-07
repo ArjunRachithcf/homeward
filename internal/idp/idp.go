@@ -65,12 +65,30 @@ func (h Household) Origin() string {
 func (h Household) URL(path string) string { return h.Origin() + path }
 
 // Person is someone in the household account.
+//
+// MailVerified is read-only (#248): People says whether the person's mail address is verified, shown to be theirs and
+// not only typed in. The edge tells an app that asks a verified address only (X-HomersLab-Email). EnsurePerson never
+// reads it, so a Person read back, edited and ensured again, or decoded from a request (it never travels as JSON), can't
+// mark an address verified: only MailMarker.MarkMailVerified does. EnsurePerson keeps a mark while the address stays
+// the same and drops it when the address changes.
 type Person struct {
-	Username string `json:"username"`
-	Name     string `json:"name"`
-	Mail     string `json:"mail"`
-	Role     Role   `json:"role"`
+	Username     string `json:"username"`
+	Name         string `json:"name"`
+	Mail         string `json:"mail"`
+	MailVerified bool   `json:"-"`
+	Role         Role   `json:"role"`
 }
+
+// MailMarker is a provider that can mark a person's mail address verified (#248). MarkMailVerified marks address as
+// verified for username, only when it is the address the person has now (ErrMailChanged otherwise), after the caller
+// has proven it is theirs (a code sent to it, an enrolment link mailed to it): typing an address in proves nothing. A
+// later change of the address drops the mark.
+type MailMarker interface {
+	MarkMailVerified(ctx context.Context, username, address string) error
+}
+
+// ErrMailChanged is a mark asked for an address that isn't the person's own any more (#248).
+var ErrMailChanged = errors.New("the address to mark verified isn't the person's mail address")
 
 // Passkey is one of a person's passkeys, as the provider lists it. None of it is secret.
 type Passkey struct {

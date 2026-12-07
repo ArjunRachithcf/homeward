@@ -95,6 +95,9 @@ func MakeWith(d catalog.App, from From, p engine.Project, h Household, made time
 			// Its guard names no sign-in time: the plan isn't wired, rather than promise one the app would never get.
 			pl.SignIn.AuthTime, pl.SignIn.Wired = false, false
 		}
+		// The verified mail address (#248), only behind a guard that can vouch for one. Absent is a state the app keeps
+		// anyway, so the plan stays wired, and says the app isn't told.
+		pl.SignIn.Email = d.Identity != nil && d.Identity.Email && h.Provider.Email
 	} else if d.Identity != nil {
 		pl.SignIn.Wired = false // the app relies on the edge's identity contract, which it keeps only behind the guard (#236)
 	}

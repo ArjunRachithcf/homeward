@@ -48,6 +48,7 @@ func TestTheEdgesConfigurationIsItsGoldenRender(t *testing.T) {
 		"sign-in-listener": withTheSignInListener(),
 		"with-home":        withHome(),
 		"sign-in-time":     withTheSignInTime(),
+		"mail-address":     withTheMailAddress(),
 		"cloud-port-two":   twoAddresses,
 		"before-the-cert": {AdminSocket: "/run/homeward-edge/admin.sock", Storage: "/var/lib/homeward-edge",
 			Listen: []netip.Addr{netip.MustParseAddr("100.88.7.186")}, Port: 443},
@@ -834,6 +835,116 @@ func TestUnixSecondsTakesOneValueOfDigitsOnly(t *testing.T) {
 		"1763990000\n1":          false,
 		"１７６３９９００００":             false, // full-width digits
 		"1.76399e9":              false,
+	} {
+		if got := re.MatchString(v); got != want {
+			t.Errorf("%q: passed on %v, want %v", v, got, want)
+		}
+	}
+}
+
+// withTheMailAddress is the primary with two guarded apps: BentoPDF, which doesn't ask for the person's mail address,
+// and Philobiblos at books.example.test, whose manifest asks for it (identity.email, homerslab-v2; #248).
+func withTheMailAddress() edge.Config {
+	c := withAGuardedApp()
+	c.Apps = append(c.Apps, edge.App{Name: "books.example.test", Dial: "172.31.240.18:8080", Guard: edge.AuthentikGuard("172.31.250.10:9000"), Email: true})
+	return c
+}
+
+// The verified mail address (#248): only an app that asks is told, and only from the guard's own answer, one plain
+// address; the client's own X-HomersLab-Email is deleted first on every name, as every X-HomersLab-* header. A guard
+// that names no verified address (oauth2-proxy's answer can't say one is) tells nobody. The request matrix checks it in
+// Caddy itself.
+func TestOnlyAnAppThatAsksIsToldThePersonsVerifiedMailAddress(t *testing.T) {
+	testenv.Isolate(t)
+	b, err := edge.Render(withTheMailAddress())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edge.AuthentikGuard("").Email == "" || edge.KanidmGuard("").Email != "" {
+		t.Fatalf("Authentik's guard names the verified mail address in %q, Kanidm's in %q", edge.AuthentikGuard("").Email, edge.KanidmGuard("").Email)
+	}
+	from := "{http.reverse_proxy.header." + edge.AuthentikGuard("").Email + "}"
+	books := string(siteOf(t, b, "books.example.test"))
+	set := fmt.Sprintf(`{"handler":"headers","request":{"set":{%q:[%q]}}}`, edge.EmailHeader, from)
+	only := fmt.Sprintf(`"match":[{"vars_regexp":{%q:{"pattern":%q}}}]`, from, edge.MailAddress)
+	compact := func(s string) string {
+		var buf bytes.Buffer
+		_ = json.Compact(&buf, []byte(s))
+		return buf.String()
+	}
+	if c := compact(books); strings.Count(c, edge.EmailHeader) != 1 || !strings.Contains(c, `{"handle":[`+set+"],"+only+"}") {
+		t.Errorf("the app that asks: its site sets %s other than from the guard's one plain address:\n%s", edge.EmailHeader, books)
+	}
+	if pdf := string(siteOf(t, b, "pdf.example.test")); strings.Contains(pdf, edge.EmailHeader) || strings.Contains(pdf, edge.AuthentikGuard("").Email) {
+		t.Errorf("the app that doesn't ask: its site names the mail address:\n%s", pdf)
+	}
+	if !strings.Contains(books, `"X-Homerslab-*"`) || !strings.Contains(string(siteOf(t, b, "pdf.example.test")), `"X-Homerslab-*"`) {
+		t.Error("a site doesn't delete the client's X-HomersLab-* headers")
+	}
+	// Kanidm's guard names none: the app that asks is told nothing, never an address it can't vouch for.
+	kanidm := withTheMailAddress()
+	kanidm.Apps[1].Guard = edge.KanidmGuard("172.31.250.10:9000")
+	kb, err := edge.Render(kanidm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if site := string(siteOf(t, kb, "books.example.test")); strings.Contains(site, edge.EmailHeader) {
+		t.Errorf("behind a guard that names no verified mail address, the app is told one:\n%s", site)
+	}
+	// Only a guarded app is told: an app that signs people in itself has no guard to say it.
+	native := withSignIn()
+	native.Apps = []edge.App{{Name: "recipes.example.test", Dial: "172.31.240.34:9000", SignsIn: true, Email: true}}
+	if _, err := edge.Render(native); err == nil {
+		t.Error("rendered an app that signs people in itself, told their mail address")
+	}
+}
+
+// MailAddress is the one mail address the edge passes on (#248): one plain address, as Philobiblos's mail-domain rule
+// takes it (no display name, no comma, no line break, no space). The request matrix checks it in Caddy; this checks the
+// pattern itself, value by value.
+func TestMailAddressTakesOnePlainAddressOnly(t *testing.T) {
+	testenv.Isolate(t)
+	re := regexp.MustCompile(edge.MailAddress)
+	for v, want := range map[string]bool{
+		"ines@ferreira.family":                      true,
+		"Ines.Ferreira+books@Example.Test":          true,
+		"a@b.co":                                    true,
+		"o'brien@example.test":                      true,
+		"x@mail.sub.example.test":                   true,
+		"ines@ferreira.family, eve@evil.test":       false, // twice, as Caddy joins a header sent twice
+		"ines@ferreira.family,eve@evil.test":        false,
+		"Inês <ines@ferreira.family>":               false, // a display name
+		"<ines@ferreira.family>":                    false,
+		"ines@ferreira.family\n":                    false, // a line break
+		"ines@ferreira.family\r\nX-A: b":            false,
+		" ines@ferreira.family":                     false, // a space
+		"ines ferreira@example.test":                false,
+		"\"ines\"@example.test":                     false, // a quoted local part
+		"ines@localhost":                            false, // no dot in its domain
+		"ines@":                                     false,
+		"@example.test":                             false,
+		"ines":                                      false,
+		"":                                          false,
+		"ines@@example.test":                        false,
+		"ines@example.test@evil.test":               false,
+		"ines@-example.test":                        false, // a label starting with a dash
+		"ines@example-.test":                        false,
+		"ines@example..test":                        false,
+		"ines@example.test.":                        false,
+		"ines@[192.0.2.1]":                          false, // an address literal
+		"inês@example.test":                         false, // not ASCII: not passed on, never mangled
+		"ines@exämple.test":                         false,
+		"{http.request.host}@example.test":          false, // a placeholder's braces
+		"ines;x@example.test":                       false,
+		".ines@example.test":                        false, // a dot at either end of the local part, or twice
+		"ines.@example.test":                        false,
+		"in..es@example.test":                       false,
+		"ines@127.0.0.1":                            false, // an address in numbers
+		"ines@example.123":                          false,
+		"ines@a.b.c.d.e.f.g.h.example.test":         false, // ten labels
+		"ines@a.b.c.d.e.f.g.example.test":           true,
+		"ines@" + strings.Repeat("a", 64) + ".test": false, // a label over 63
+		"ines@" + strings.Repeat("a", 63) + ".test": true,
 	} {
 		if got := re.MatchString(v); got != want {
 			t.Errorf("%q: passed on %v, want %v", v, got, want)

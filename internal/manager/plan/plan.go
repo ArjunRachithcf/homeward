@@ -81,6 +81,10 @@ type SignIn struct {
 	// AuthTime says the edge also tells the app when the person last signed in, X-HomersLab-Auth-Time (homerslab-v2's
 	// identity.authTime, #253): only a guarded app whose manifest asks.
 	AuthTime bool `json:"authTime,omitempty"`
+	// Email says the edge also tells the app the person's mail address once it is verified, X-HomersLab-Email
+	// (homerslab-v2's identity.email, #248): only a guarded app whose manifest asks, behind a guard that can vouch for
+	// an address.
+	Email bool `json:"email,omitempty"`
 	// Wired says Homeward can set the app up with this method today: a guard always; an OIDC client when the app's
 	// manifest says how it takes one (#20); LDAP when it says how it takes its directory (#204). A plan that isn't wired
 	// is shown, and not applied.
@@ -230,6 +234,9 @@ type Provider struct {
 	Provides []catalog.SignInMethod `json:"-"`
 	// AuthTime says its guard names when someone signed in (#253): Authentik's does, Kanidm's oauth2-proxy doesn't.
 	AuthTime bool `json:"-"`
+	// Email says its guard names a person's mail address once it is verified (#248): Authentik's does (Homeward's mark),
+	// Kanidm's oauth2-proxy can't say an address is.
+	Email bool `json:"-"`
 }
 
 // Person is someone in the household and their role: admin, adult or kid.
